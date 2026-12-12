@@ -1,0 +1,229 @@
+workflows:
+  universal-apple-apps:
+    name: Build iOS IPA & Universal Mac App
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Download App Logo
+        script: |
+          curl -L "https://tblerp.online" -o logo.png || true
+
+      - name: Build iOS IPA (All iPhones, iPads & M1-M4 Macs)
+        script: |
+          mkdir -p UNISOFT_iOS
+          cat << 'EOF' > UNISOFT_iOS/AppDelegate.swift
+          import UIKit
+          import WebKit
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+              var window: UIWindow?
+              func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                  window = UIWindow(frame: UIScreen.main.bounds)
+                  window?.rootViewController = WebViewController()
+                  window?.makeKeyAndVisible()
+                  return true
+              }
+          }
+
+          class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+              var webView: WKWebView!
+
+              override func viewDidLoad() {
+                  super.viewDidLoad()
+                  view.backgroundColor = .white
+                  let config = WKWebViewConfiguration()
+                  config.websiteDataStore = .default()
+                  config.preferences.javaScriptEnabled = true
+                  config.preferences.javaScriptCanOpenWindowsAutomatically = true
+
+                  webView = WKWebView(frame: .zero, configuration: config)
+                  webView.navigationDelegate = self
+                  webView.uiDelegate = self
+                  webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+                  webView.translatesAutoresizingMaskIntoConstraints = false
+                  view.addSubview(webView)
+
+                  NSLayoutConstraint.activate([
+                      webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                      webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                      webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                      webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+                  ])
+
+                  if let url = URL(string: "https://www.tblerp.online/Account/Login") {
+                      webView.load(URLRequest(url: url))
+                  }
+              }
+
+              func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+                  if let serverTrust = challenge.protectionSpace.serverTrust {
+                      completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                  } else {
+                      completionHandler(.performDefaultHandling, nil)
+                  }
+              }
+
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  if navigationAction.targetFrame == nil {
+                      webView.load(navigationAction.request)
+                  }
+                  return nil
+              }
+          }
+          EOF
+
+          cat << 'EOF' > project_ios.yml
+          name: UNISOFT_iOS
+          options:
+            bundleIdPrefix: com.unisoft
+          targets:
+            UNISOFT_iOS:
+              type: application
+              platform: iOS
+              deploymentTarget: "12.0"
+              sources: [UNISOFT_iOS]
+              settings:
+                base:
+                  PRODUCT_NAME: "UNISOFT_ERP"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_UIRequiresFullScreen: YES
+                  INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                  INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
+                  CODE_SIGNING_ALLOWED: NO
+                  CODE_SIGNING_REQUIRED: NO
+          EOF
+
+          brew install xcodegen
+          xcodegen generate --spec project_ios.yml
+          xcodebuild -project UNISOFT_iOS.xcodeproj -scheme UNISOFT_iOS -configuration Release -sdk iphoneos -derivedDataPath ./ios_build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          cp -r ./ios_build/Build/Products/Release-iphoneos/UNISOFT_ERP.app Payload/
+          zip -r UNISOFT_ERP_iOS.ipa Payload
+
+      - name: Build Universal Mac App (Intel & M1-M4 Macs)
+        script: |
+          mkdir -p "UNISOFT Nexus ERP.app/Contents/MacOS"
+          mkdir -p "UNISOFT Nexus ERP.app/Contents/Resources"
+
+          if [ -f logo.png ]; then
+            mkdir -p AppIcon.iconset
+            sips -z 16 16     logo.png --out AppIcon.iconset/icon_16x16.png || true
+            sips -z 32 32     logo.png --out AppIcon.iconset/icon_16x16@2x.png || true
+            sips -z 32 32     logo.png --out AppIcon.iconset/icon_32x32.png || true
+            sips -z 64 64     logo.png --out AppIcon.iconset/icon_32x32@2x.png || true
+            sips -z 128 128   logo.png --out AppIcon.iconset/icon_128x128.png || true
+            sips -z 256 256   logo.png --out AppIcon.iconset/icon_128x128@2x.png || true
+            sips -z 256 256   logo.png --out AppIcon.iconset/icon_256x256.png || true
+            sips -z 512 512   logo.png --out AppIcon.iconset/icon_256x256@2x.png || true
+            iconutil -c icns AppIcon.iconset -o "UNISOFT Nexus ERP.app/Contents/Resources/AppIcon.icns" || true
+          fi
+
+          cat << 'EOF' > main.swift
+          import Cocoa
+          import WebKit
+
+          class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+              var window: NSWindow!
+              var webView: WKWebView!
+
+              func applicationDidFinishLaunching(_ notification: Notification) {
+                  NSApp.setActivationPolicy(.regular)
+                  let rect = NSRect(x: 0, y: 0, width: 1280, height: 820)
+                  window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                  window.center()
+                  window.title = "UNISOFT Nexus ERP - Loading..."
+
+                  let config = WKWebViewConfiguration()
+                  config.websiteDataStore = .default()
+                  config.preferences.javaScriptEnabled = true
+                  config.preferences.javaScriptCanOpenWindowsAutomatically = true
+
+                  webView = WKWebView(frame: rect, configuration: config)
+                  webView.navigationDelegate = self
+                  webView.uiDelegate = self
+                  webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+                  webView.autoresizingMask = [.width, .height]
+
+                  window.contentView = webView
+                  window.makeKeyAndOrderFront(nil)
+                  NSApp.activate(ignoringOtherApps: true)
+
+                  if let url = URL(string: "https://www.tblerp.online/Account/Login") {
+                      webView.load(URLRequest(url: url))
+                  }
+              }
+
+              func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                  window.title = "UNISOFT Nexus ERP - Tahir Builders (Pvt) Ltd"
+              }
+
+              func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+                  window.title = "Error: \(error.localizedDescription)"
+              }
+
+              func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+                  if let serverTrust = challenge.protectionSpace.serverTrust {
+                      completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                  } else {
+                      completionHandler(.performDefaultHandling, nil)
+                  }
+              }
+
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  if navigationAction.targetFrame == nil {
+                      webView.load(navigationAction.request)
+                  }
+                  return nil
+              }
+
+              func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+          }
+
+          let app = NSApplication.shared
+          let delegate = AppDelegate()
+          app.delegate = delegate
+          app.run()
+          EOF
+
+          swiftc main.swift -target arm64-apple-macos11.0 -framework Cocoa -framework WebKit -o mac_arm64
+          swiftc main.swift -target x86_64-apple-macos11.0 -framework Cocoa -framework WebKit -o mac_x86_64
+          lipo -create -output "UNISOFT Nexus ERP.app/Contents/MacOS/UNISOFT_ERP" mac_arm64 mac_x86_64
+          chmod +x "UNISOFT Nexus ERP.app/Contents/MacOS/UNISOFT_ERP"
+
+          cat << 'EOF' > "UNISOFT Nexus ERP.app/Contents/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key>
+              <string>UNISOFT_ERP</string>
+              <key>CFBundleIconFile</key>
+              <string>AppIcon</string>
+              <key>CFBundleIdentifier</key>
+Use code with caution.
+com.unisoft.erp.mac
+CFBundleName
+UNISOFT Nexus ERP
+CFBundlePackageType
+APPL
+CFBundleShortVersionString
+1.0
+LSMinimumSystemVersion
+11.0
+NSHighResolutionCapable
+
+NSAppTransportSecurity
+
+NSAllowsArbitraryLoads
+
+
+
+
+EOF
+zip -r UNISOFT_ERP_Mac_Universal.zip "UNISOFT Nexus ERP.app"
+artifacts:
+- UNISOFT_ERP_iOS.ipa
+- UNISOFT_ERP_Mac_Universal.zip
